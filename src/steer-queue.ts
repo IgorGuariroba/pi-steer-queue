@@ -1,4 +1,5 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
+import { HINTS, type HintTable } from "./i18n.ts";
 
 /** What the user submitted: text plus optional attached images. */
 export interface Message {
@@ -24,12 +25,17 @@ export type Command =
 	| { type: "send"; message: Message };
 
 export class SteerQueue {
+	private readonly hints: HintTable;
 	private items: PendingInstruction[] = [];
 	private paused = false;
 	private running = false;
 	private selected: PendingInstruction | undefined;
 	/** A normal run ended while the head was under edit; consume once the edit ends. */
 	private consumeAfterEdit = false;
+
+	constructor(hints: HintTable = HINTS.en) {
+		this.hints = hints;
+	}
 
 	submit(message: Message): void {
 		this.items.push({ message, state: "queued" });
@@ -57,7 +63,7 @@ export class SteerQueue {
 
 	turnEnd(ctx: { aborted: boolean }): Command[] {
 		const head = this.items[0];
-		if (ctx.aborted || head?.state !== "steering") return [];
+		if (ctx.aborted || head?.state !== "steering" || head === this.selected) return [];
 		this.items.shift();
 		return [{ type: "handOffSteer", message: head.message }];
 	}
@@ -78,9 +84,28 @@ export class SteerQueue {
 		return head ? this.sendHead() : [];
 	}
 
-	/** ↑: enter editing on the last queued instruction, or move to the previous one. Returns the text to edit. */
+	/**
+	 * Cancel the first pending instruction without interrupting the active run.
+	 *
+	 * @returns `true` if an instruction was removed, or `false` when the queue is empty.
+	 */
+	cancelHead(): boolean {
+		if (this.items.length === 0) return false;
+		const head = this.items.shift()!;
+		if (this.selected === head) {
+			this.selected = undefined;
+			this.consumeAfterEdit = false;
+		}
+		return true;
+	}
+
+	/**
+	 * Select the previous editable instruction and return its text.
+	 *
+	 * @returns The selected instruction text, or `undefined` when none is available.
+	 */
 	selectPrevious(): string | undefined {
-		const editable = this.items.filter((i) => i.state === "queued");
+		const editable = this.items.filter((i) => i.state !== "interrupting");
 		const at = this.selected ? editable.indexOf(this.selected) : editable.length;
 		const target = editable[Math.max(0, at - 1)];
 		if (!target) return undefined;
@@ -88,10 +113,14 @@ export class SteerQueue {
 		return target.message.text;
 	}
 
-	/** ↓ while editing: move to the next queued instruction. Returns the text to edit. */
+	/**
+	 * Select the next editable instruction and return its text.
+	 *
+	 * @returns The selected instruction text, or `undefined` when no later instruction is available.
+	 */
 	selectNext(): string | undefined {
 		if (!this.selected) return undefined;
-		const editable = this.items.filter((i) => i.state === "queued");
+		const editable = this.items.filter((i) => i.state !== "interrupting");
 		const target = editable[Math.min(editable.length - 1, editable.indexOf(this.selected) + 1)];
 		if (!target) return undefined;
 		this.selected = target;
@@ -141,10 +170,10 @@ export class SteerQueue {
 	}
 
 	private hint(): string {
-		if (this.selected) return "editing · enter done · ↑↓ switch · esc cancel";
-		if (this.paused && !this.running) return "enter send now · ↑ select/edit";
-		const enter = this.items[0]?.state === "queued" ? "enter steer" : "enter interrupt and send";
-		return `${enter} · ↑ select/edit · esc cancel`;
+		if (this.selected) return this.hints.editing;
+		if (this.items[0]?.state === "interrupting") return this.hints.interrupting;
+		if (this.paused && !this.running) return this.hints.paused;
+		return this.items[0]?.state === "queued" ? this.hints.steer : this.hints.interrupt;
 	}
 
 	private sendHead(): Command[] {

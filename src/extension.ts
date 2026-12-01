@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { type Command, type Message, SteerQueue } from "./steer-queue.ts";
+import type { HintTable } from "./i18n.ts";
 
 function content(message: Message) {
 	return message.images?.length ? [{ type: "text" as const, text: message.text }, ...message.images] : message.text;
@@ -11,9 +12,13 @@ export type SteerQueueController = ReturnType<typeof createSteerQueueExtension>;
 /**
  * Wires the steer queue to pi's lifecycle. Returns the key actions the editor routes here.
  * `onChange` is called after anything that may change what the steer queue box shows.
+ *
+ * @param pi Pi extension host.
+ * @param onChange Called whenever the queue box display may have changed.
+ * @param hints Status hint table; defaults to English.
  */
-export function createSteerQueueExtension(pi: ExtensionAPI, onChange: () => void = () => {}) {
-	const queue = new SteerQueue();
+export function createSteerQueueExtension(pi: ExtensionAPI, onChange: () => void = () => {}, hints?: HintTable) {
+	const queue = new SteerQueue(hints);
 
 	const run = (commands: Command[], ctx: ExtensionContext) => {
 		onChange();
@@ -66,7 +71,13 @@ export function createSteerQueueExtension(pi: ExtensionAPI, onChange: () => void
 		emptyEnter(ctx: ExtensionContext) {
 			run(queue.emptyEnter({ running: !ctx.isIdle() }), ctx);
 		},
-		/** ↑: start editing or move to the previous queued instruction. Returns the text to load. */
+		/** Empty-editor Esc: cancel the first pending message without aborting the run. */
+		cancelHead() {
+			const cancelled = queue.cancelHead();
+			if (cancelled) onChange();
+			return cancelled;
+		},
+		/** Select an instruction for editing and return its text. */
 		selectPrevious() {
 			const text = queue.selectPrevious();
 			onChange();

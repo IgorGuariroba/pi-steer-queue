@@ -8,7 +8,7 @@ describe("steer queue", () => {
 
 		expect(q.view()).toEqual({
 			items: [{ text: "meu mr está aprovado?", state: "queued", selected: false }],
-			hint: "enter steer · ↑ select/edit · esc cancel",
+			hint: "enter steer · ↑ edit · esc cancel message",
 		});
 	});
 
@@ -23,7 +23,7 @@ describe("steer queue", () => {
 				{ text: "faz X, não Y", state: "steering", selected: false },
 				{ text: "depois roda os testes", state: "queued", selected: false },
 			],
-			hint: "enter interrupt and send · ↑ select/edit · esc cancel",
+			hint: "enter interrupt and send · ↑ edit · esc cancel message",
 		});
 	});
 
@@ -83,7 +83,7 @@ describe("steer queue", () => {
 		q.submit({ text: "segundo" });
 
 		expect(q.settled({ aborted: true })).toEqual([]);
-		expect(q.view()?.hint).toBe("enter send now · ↑ select/edit");
+		expect(q.view()?.hint).toBe("enter send now · ↑ select/edit · esc cancel message");
 		expect(q.emptyEnter({ running: false })).toEqual([{ type: "send", message: { text: "primeiro" } }]);
 		expect(q.view()?.items.map((i) => i.text)).toEqual(["segundo"]);
 	});
@@ -94,86 +94,117 @@ describe("steer queue", () => {
 		q.settled({ aborted: true });
 		q.runStarted();
 
-		expect(q.view()?.hint).toBe("enter steer · ↑ select/edit · esc cancel");
+		expect(q.view()?.hint).toBe("enter steer · ↑ edit · esc cancel message");
 		expect(q.emptyEnter({ running: true })).toEqual([]);
 		expect(q.view()?.items[0]?.state).toBe("steering");
 	});
 
 	describe("editing", () => {
-		it("↑ selects the last queued instruction and loads its text for editing", () => {
+		it("edits queued instructions", () => {
 			const q = new SteerQueue();
-			q.submit({ text: "primeiro" });
-			q.submit({ text: "segundo" });
-
-			expect(q.selectPrevious()).toBe("segundo");
-			expect(q.view()).toEqual({
-				items: [
-					{ text: "primeiro", state: "queued", selected: false },
-					{ text: "segundo", state: "queued", selected: true },
-				],
-				hint: "editing · enter done · ↑↓ switch · esc cancel",
-			});
+			q.submit({ text: "original" });
+			expect(q.selectPrevious()).toBe("original");
+			q.saveEdit("updated");
+			expect(q.view()?.items).toEqual([{ text: "updated", state: "queued", selected: false }]);
 		});
 
-		it("Enter saves the edited text into the instruction and leaves editing", () => {
+		it("removes an instruction when its edited text is empty", () => {
 			const q = new SteerQueue();
-			q.submit({ text: "faz Y" });
-			q.selectPrevious();
-			q.saveEdit("faz X");
-
-			expect(q.view()?.items).toEqual([{ text: "faz X", state: "queued", selected: false }]);
-			expect(q.view()?.hint).toBe("enter steer · ↑ select/edit · esc cancel");
-		});
-
-		it("saving an empty text removes the instruction", () => {
-			const q = new SteerQueue();
-			q.submit({ text: "primeiro" });
-			q.submit({ text: "segundo" });
+			q.submit({ text: "original" });
 			q.selectPrevious();
 			q.saveEdit("   ");
-
-			expect(q.view()?.items.map((i) => i.text)).toEqual(["primeiro"]);
+			expect(q.view()).toBeUndefined();
 		});
 
-		it("Esc cancels the edit and keeps the instruction unchanged", () => {
+		it("Esc cancels editing and preserves the original queued instruction", () => {
 			const q = new SteerQueue();
 			q.submit({ text: "original" });
 			q.selectPrevious();
 			q.cancelEdit();
-
 			expect(q.view()?.items).toEqual([{ text: "original", state: "queued", selected: false }]);
 		});
 
-		it("↑/↓ switch between queued instructions and never reach a steering one", () => {
+		it("selects queued and steering instructions for editing", () => {
 			const q = new SteerQueue();
-			q.submit({ text: "steer me" });
-			q.submit({ text: "dois" });
-			q.submit({ text: "três" });
+			q.submit({ text: "steering" });
+			q.submit({ text: "queued" });
 			q.emptyEnter({ running: true });
-
-			expect(q.selectPrevious()).toBe("três");
-			expect(q.selectPrevious()).toBe("dois");
-			expect(q.selectPrevious()).toBe("dois");
-			expect(q.selectNext()).toBe("três");
-			expect(q.selectNext()).toBe("três");
+			expect(q.selectPrevious()).toBe("queued");
+			expect(q.selectPrevious()).toBe("steering");
+			expect(q.view()?.items[0]).toEqual({ text: "steering", state: "steering", selected: true });
 		});
 
-		it("an instruction under edit is not auto-consumed; it is sent once the edit is saved", () => {
+		it("saves an edited steering instruction without changing its state", () => {
 			const q = new SteerQueue();
-			q.submit({ text: "rascunho" });
+			q.submit({ text: "original" });
+			q.emptyEnter({ running: true });
 			q.selectPrevious();
-
-			expect(q.settled({ aborted: false })).toEqual([]);
-			expect(q.saveEdit("versão final")).toEqual([{ type: "send", message: { text: "versão final" } }]);
+			expect(q.turnEnd({ aborted: false })).toEqual([]);
+			q.saveEdit("updated");
+			expect(q.view()?.items).toEqual([{ text: "updated", state: "steering", selected: false }]);
+			expect(q.turnEnd({ aborted: false })).toEqual([
+				{ type: "handOffSteer", message: { text: "updated" } },
+			]);
 		});
 
-		it("there is nothing to edit when only a steering instruction is pending", () => {
+		it("Esc cancels the edit without removing a steering instruction", () => {
 			const q = new SteerQueue();
-			q.submit({ text: "steer me" });
+			q.submit({ text: "original" });
 			q.emptyEnter({ running: true });
+			q.selectPrevious();
+			q.cancelEdit();
+			expect(q.view()?.items).toEqual([{ text: "original", state: "steering", selected: false }]);
+		});
 
+		it("cancels the first queued or steering instruction without aborting the run", () => {
+			for (const steering of [false, true]) {
+				const q = new SteerQueue();
+				q.submit({ text: "cancel me" });
+				if (steering) q.emptyEnter({ running: true });
+				expect(q.cancelHead()).toBe(true);
+				expect(q.cancelHead()).toBe(false);
+				expect(q.view()).toBeUndefined();
+			}
+		});
+
+		it("cancelling an interrupting instruction does not undo the requested abort", () => {
+			const q = new SteerQueue();
+			q.submit({ text: "cancel after abort" });
+			q.emptyEnter({ running: true });
+			q.emptyEnter({ running: true });
+			expect(q.cancelHead()).toBe(true);
+			expect(q.settled({ aborted: true })).toEqual([]);
+			expect(q.view()).toBeUndefined();
+		});
+
+		it("switches between queued and steering instructions", () => {
+			const q = new SteerQueue();
+			q.submit({ text: "steering" });
+			q.submit({ text: "second" });
+			q.submit({ text: "third" });
+			q.emptyEnter({ running: true });
+			expect(q.selectPrevious()).toBe("third");
+			expect(q.selectPrevious()).toBe("second");
+			expect(q.selectPrevious()).toBe("steering");
+			expect(q.selectNext()).toBe("second");
+			expect(q.selectNext()).toBe("third");
+		});
+
+		it("does not allow editing after an interrupt has been requested", () => {
+			const q = new SteerQueue();
+			q.submit({ text: "steering" });
+			q.emptyEnter({ running: true });
+			q.emptyEnter({ running: true });
 			expect(q.selectPrevious()).toBeUndefined();
 			expect(q.isEditing()).toBe(false);
+		});
+
+		it("does not auto-consume an instruction while it is being edited", () => {
+			const q = new SteerQueue();
+			q.submit({ text: "draft" });
+			q.selectPrevious();
+			expect(q.settled({ aborted: false })).toEqual([]);
+			expect(q.saveEdit("final")).toEqual([{ type: "send", message: { text: "final" } }]);
 		});
 	});
 

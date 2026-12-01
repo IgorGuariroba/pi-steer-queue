@@ -9,8 +9,9 @@ Type your next instruction while [pi](https://pi.dev) is still working, see it i
 | **Enter** (with text) | The instruction is added to the **steer queue** box. The current run is not affected. |
 | **Enter** (empty editor) | **Steer**: the first instruction reaches the agent at the next safe point, after the current tool calls. Nothing in progress is cut off. |
 | **Enter** (empty) again | **Interrupt**: the run stops and the instruction is sent right away. |
-| **↑ / ↓** (empty editor) | Select a queued instruction and edit it. **Enter** saves; an empty text removes the item. **Esc** cancels the edit. |
-| **Alt+↑** | Moves the queued instructions back into the editor. |
+| **↑ / ↓** (empty editor) | Select a queued or steering instruction and edit it. **Enter** saves while preserving its queue state; an empty text removes it. **Esc** cancels the edit. |
+| **Esc** (empty editor) | Cancels the first pending instruction without stopping the current run. If an interrupt has already been issued, removing its outgoing instruction cannot restart the run. |
+| **Alt+↑** | Moves queued instructions back into the editor. |
 
 **Queued**: the instruction waits in the box while the run continues.
 
@@ -28,6 +29,16 @@ Type your next instruction while [pi](https://pi.dev) is still working, see it i
 - After you stop the run with **Esc**, the queue pauses. Instructions stay in the box until you press Enter on an empty editor (sends the first one now) or until a later run ends normally.
 - Known `/commands` still run immediately. Attached images travel with the instruction.
 - Pending instructions are not saved when you quit or switch sessions.
+
+## Queue hint language
+
+Queue hints are English by default. Set the `language` field in `~/.pi/agent/extensions/steer-queue/config.json` to `auto` (follow the system locale) or `zh-CN`; the `PI_STEER_QUEUE_LANG` environment variable works the same way when the config file has no valid value.
+
+```json
+{
+  "language": "zh-CN"
+}
+```
 
 ## Install
 
