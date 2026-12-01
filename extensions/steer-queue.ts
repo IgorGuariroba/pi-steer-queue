@@ -1,17 +1,18 @@
 /**
- * pi-steer-queue: type ahead while pi works.
+ * pi-steer-queue: type ahead while Pi works.
  *
  *   Enter (with text)   → queue the instruction in the "steer queue" box
- *   Enter (empty)       → steer: the first instruction reaches the agent at the next safe point
- *   Enter (empty) again → interrupt the run and send it now
- *   ↑ / ↓               → select and edit a queued instruction (Enter done, Esc cancel)
- *   Alt+↑               → take queued instructions back into the editor
+ *   Enter (empty)       → steer the first instruction at the next safe point
+ *   Enter (empty) again → interrupt the run and send the first instruction
+ *   ↑ / ↓               → select and edit a queued or steering instruction (Enter saves, Esc cancels editing)
+ *   Esc (empty editor)   → cancel the first pending instruction without stopping the run
  *
- * Queued instructions become the next prompt when a run ends normally; after Esc the queue pauses.
+ * If a run ends normally, queued instructions become the next prompt; after an abort, the queue pauses.
  */
 import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { createSteerQueueExtension, type SteerQueueController } from "../src/extension.ts";
+import { resolveActiveLanguage, HINTS } from "../src/i18n.ts";
 import { renderQueueBox } from "../src/render.ts";
 
 const WIDGET = "steer-queue";
@@ -46,10 +47,16 @@ class SteerQueueEditor extends CustomEditor {
 			}
 		}
 
-		if (q.isEditing() && kb.matches(data, "app.interrupt") && !this.isShowingAutocomplete()) {
-			q.cancelEdit(this.ctx());
-			this.setText("");
-			return;
+		if (kb.matches(data, "app.interrupt") && !this.isShowingAutocomplete()) {
+			if (q.isEditing()) {
+				q.cancelEdit(this.ctx());
+				this.setText("");
+				return;
+			}
+			if (empty && q.cancelHead()) {
+				this.setText("");
+				return;
+			}
 		}
 
 		if (matchesKey(data, "up") && (q.isEditing() || (empty && q.hasItems()))) {
@@ -97,7 +104,7 @@ export default function steerQueue(pi: ExtensionAPI) {
 		}));
 	};
 
-	const queue = createSteerQueueExtension(pi, refresh);
+	const queue = createSteerQueueExtension(pi, refresh, HINTS[resolveActiveLanguage()]);
 
 	pi.on("session_start", (_event, sessionCtx) => {
 		ctx = sessionCtx;
